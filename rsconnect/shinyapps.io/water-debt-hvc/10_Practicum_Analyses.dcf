@@ -1,0 +1,12 @@
+name: 10_Practicum_Analyses
+title: 10_Practicum_Analyses
+username: water-debt-hvc
+account: water-debt-hvc
+server: shinyapps.io
+hostUrl: https://api.shinyapps.io/v1
+appId: 17614066
+bundleId: 12314049
+url: https://water-debt-hvc.shinyapps.io/10_Practicum_Analyses/
+version: 1
+asMultiple: FALSE
+asStatic: FALSE
