@@ -15,6 +15,142 @@ library(ggplot2)
 library(stringr)
 library(htmltools)
 
+
+# ============================================================
+# Helper functions
+# ============================================================
+marker_radius <- function(n) {
+  n <- suppressWarnings(as.numeric(n))
+  pmax(5, pmin(20, sqrt(n) * 0.8))
+}
+
+clean_txt <- function(x) {
+  x <- ifelse(is.na(x), "", as.character(x))
+  trimws(x)
+}
+
+dash <- function(x) {
+  x <- clean_txt(x)
+  ifelse(x == "", "—", x)
+}
+
+shorten <- function(x, n = 500) {
+  x <- dash(x)
+  ifelse(nchar(x) > n, paste0(substr(x, 1, n), "..."), x)
+}
+
+fmt_pct <- function(x) {
+  paste0(round(100 * x), "%")
+}
+
+mention_text <- function(n) {
+  n <- suppressWarnings(as.numeric(n))[1]
+  
+  if (is.na(n)) {
+    return("0 mentions")
+  }
+  
+  paste0(
+    format(n, big.mark = ",", scientific = FALSE, trim = TRUE),
+    ifelse(n == 1, " mention", " mentions")
+  )
+}
+
+escape_regex <- function(x) {
+  str_replace_all(x, "([][{}()+*^$|\\\\.?])", "\\\\\\1")
+}
+
+year_num_from_any <- function(x) {
+  x <- clean_txt(x)
+  suppressWarnings(as.numeric(str_extract(x, "\\d{4}")))
+}
+
+split_choices <- function(x) {
+  vals <- unlist(str_split(paste(na.omit(x), collapse = ";"), "[;,]"))
+  vals <- trimws(vals)
+  vals <- vals[vals != ""]
+  sort(unique(vals))
+}
+
+has_selected_commodity <- function(x, selected) {
+  if (is.null(selected) || length(selected) == 0) {
+    return(rep(TRUE, length(x)))
+  }
+  
+  selected <- tolower(trimws(as.character(selected)))
+  
+  vapply(
+    x,
+    function(value) {
+      commodities <- unlist(
+        str_split(clean_txt(value), "[;,]")
+      )
+      
+      commodities <- tolower(trimws(commodities))
+      commodities <- commodities[commodities != ""]
+      
+      any(commodities %in% selected)
+    },
+    logical(1)
+  )
+}
+
+contains_any <- function(x, selected) {
+  if (is.null(selected) || length(selected) == 0) {
+    return(rep(TRUE, length(x)))
+  }
+  
+  pattern <- paste(escape_regex(selected), collapse = "|")
+  str_detect(clean_txt(x), regex(pattern, ignore_case = TRUE))
+}
+
+valid_category_filter <- function(x) {
+  x <- tolower(clean_txt(x))
+  x != "" & !x %in% c(
+    "unknown",
+    "unknown / needs rag",
+    "not applicable",
+    "nan",
+    "none"
+  )
+}
+
+clean_commodity_list_without_primary <- function(full_list, primary_commodity = "") {
+  full_list <- clean_txt(full_list)
+  primary_commodity <- clean_txt(primary_commodity)
+  
+  if (full_list == "") return("")
+  
+  vals <- unlist(str_split(full_list, "[,;]"))
+  vals <- trimws(vals)
+  vals <- vals[vals != ""]
+  
+  if (primary_commodity != "") {
+    vals <- vals[tolower(vals) != tolower(primary_commodity)]
+  }
+  
+  vals <- unique(vals)
+  
+  paste(vals, collapse = ", ")
+}
+
+pdf_source_display <- function(row) {
+  pdfs <- dash(row$n_source_pdfs)
+  pages <- dash(row$n_indexed_pdf_pages)
+  
+  out <- ""
+  
+  if (pdfs != "—") {
+    out <- paste0(out, "<div><b>Source PDFs:</b> ", htmlEscape(pdfs), "</div>")
+  }
+  
+  if (pages != "—") {
+    out <- paste0(out, "<div><b>Indexed PDF pages:</b> ", htmlEscape(pages), "</div>")
+  }
+  
+  out
+}
+
 # ============================================================
 # Data folder
 # ============================================================
@@ -96,7 +232,7 @@ mines <- mines %>%
     longitude = suppressWarnings(as.numeric(longitude)),
     map_record_count = suppressWarnings(as.numeric(map_record_count)),
     map_record_count = ifelse(is.na(map_record_count), 0, map_record_count),
-    marker_size = pmax(5, pmin(20, sqrt(map_record_count) * 0.8)),
+    marker_size = marker_radius(map_record_count),
     extraction_status = ifelse(
       is.na(extraction_status) | extraction_status == "",
       "Unknown",
@@ -114,112 +250,44 @@ trends <- trends %>%
   )
 
 # ============================================================
-# Helper functions
+# Keep only mines with actual Pass 2 results
 # ============================================================
 
-clean_txt <- function(x) {
-  x <- ifelse(is.na(x), "", as.character(x))
-  trimws(x)
-}
+pass2_mine_ids <- occ %>%
+  transmute(
+    mine_id = trimws(as.character(mine_id))
+  ) %>%
+  filter(
+    !is.na(mine_id),
+    mine_id != ""
+  ) %>%
+  distinct(mine_id) %>%
+  pull(mine_id)
 
-dash <- function(x) {
-  x <- clean_txt(x)
-  ifelse(x == "", "—", x)
-}
-
-shorten <- function(x, n = 500) {
-  x <- dash(x)
-  ifelse(nchar(x) > n, paste0(substr(x, 1, n), "..."), x)
-}
-
-fmt_pct <- function(x) {
-  paste0(round(100 * x), "%")
-}
-
-mention_text <- function(n) {
-  n <- suppressWarnings(as.numeric(n))[1]
-  
-  if (is.na(n)) {
-    return("0 mentions")
-  }
-  
-  paste0(
-    format(n, big.mark = ",", scientific = FALSE, trim = TRUE),
-    ifelse(n == 1, " mention", " mentions")
+mines <- mines %>%
+  mutate(
+    mine_id = trimws(as.character(mine_id))
+  ) %>%
+  filter(
+    mine_id %in% pass2_mine_ids
   )
-}
 
-escape_regex <- function(x) {
-  str_replace_all(x, "([][{}()+*^$|\\\\.?])", "\\\\\\1")
-}
-
-year_num_from_any <- function(x) {
-  x <- clean_txt(x)
-  suppressWarnings(as.numeric(str_extract(x, "\\d{4}")))
-}
-
-split_choices <- function(x) {
-  vals <- unlist(str_split(paste(na.omit(x), collapse = ";"), "[;,]"))
-  vals <- trimws(vals)
-  vals <- vals[vals != ""]
-  sort(unique(vals))
-}
-
-contains_any <- function(x, selected) {
-  if (is.null(selected) || length(selected) == 0) {
-    return(rep(TRUE, length(x)))
-  }
-  
-  pattern <- paste(escape_regex(selected), collapse = "|")
-  str_detect(clean_txt(x), regex(pattern, ignore_case = TRUE))
-}
-
-valid_category_filter <- function(x) {
-  x <- tolower(clean_txt(x))
-  x != "" & !x %in% c(
-    "unknown",
-    "unknown / needs rag",
-    "not applicable",
-    "nan",
-    "none"
+occ <- occ %>%
+  mutate(
+    mine_id = trimws(as.character(mine_id))
+  ) %>%
+  filter(
+    mine_id %in% pass2_mine_ids
   )
-}
 
-clean_commodity_list_without_primary <- function(full_list, primary_commodity = "") {
-  full_list <- clean_txt(full_list)
-  primary_commodity <- clean_txt(primary_commodity)
-  
-  if (full_list == "") return("")
-  
-  vals <- unlist(str_split(full_list, "[,;]"))
-  vals <- trimws(vals)
-  vals <- vals[vals != ""]
-  
-  if (primary_commodity != "") {
-    vals <- vals[tolower(vals) != tolower(primary_commodity)]
-  }
-  
-  vals <- unique(vals)
-  
-  paste(vals, collapse = ", ")
-}
+trends <- trends %>%
+  mutate(
+    mine_id = trimws(as.character(mine_id))
+  ) %>%
+  filter(
+    mine_id %in% pass2_mine_ids
+  )
 
-pdf_source_display <- function(row) {
-  pdfs <- dash(row$n_source_pdfs)
-  pages <- dash(row$n_indexed_pdf_pages)
-  
-  out <- ""
-  
-  if (pdfs != "—") {
-    out <- paste0(out, "<div><b>Source PDFs:</b> ", htmlEscape(pdfs), "</div>")
-  }
-  
-  if (pages != "—") {
-    out <- paste0(out, "<div><b>Indexed PDF pages:</b> ", htmlEscape(pages), "</div>")
-  }
-  
-  out
-}
 
 # ============================================================
 # Share tables
@@ -1163,9 +1231,39 @@ make_popup <- function(row, occ_data) {
 # ============================================================
 # UI choices
 # ============================================================
+map_contaminant_choices <- occ %>%
+  transmute(
+    contaminant = clean_txt(contaminant_clean)
+  ) %>%
+  filter(
+    valid_category_filter(contaminant)
+  ) %>%
+  distinct(contaminant) %>%
+  arrange(contaminant) %>%
+  pull(contaminant)
 
 profile_contaminant_choices <- sort(unique(clean_txt(occ$contaminant_clean)))
 profile_contaminant_choices <- profile_contaminant_choices[valid_category_filter(profile_contaminant_choices)]
+
+default_profile_contaminant <- if (
+  "arsenic" %in% profile_contaminant_choices
+) {
+  "arsenic"
+} else {
+  profile_contaminant_choices[1]
+}
+
+preferred_default_contaminant <- "arsenic"
+
+default_profile_contaminant <- if (
+  preferred_default_contaminant %in% profile_contaminant_choices
+) {
+  preferred_default_contaminant
+} else if (length(profile_contaminant_choices) > 0) {
+  profile_contaminant_choices[1]
+} else {
+  ""
+}
 
 profile_mine_choices <- sort(unique(clean_txt(occ$mine_name)))
 profile_mine_choices <- profile_mine_choices[profile_mine_choices != ""]
@@ -1553,12 +1651,13 @@ ui <- fluidPage(
           
           selectizeInput(
             "contaminant_filter",
-            "Contaminant",
-            choices = sort(unique(na.omit(occ$contaminant_clean))),
+            "Reported contaminant",
+            choices = map_contaminant_choices,
             selected = NULL,
             multiple = TRUE,
             options = list(placeholder = "All contaminants")
-          )
+          ),
+          
         ),
         
         mainPanel(
@@ -1588,11 +1687,7 @@ ui <- fluidPage(
             "profile_contaminant",
             "Contaminant",
             choices = profile_contaminant_choices,
-            selected = ifelse(
-              length(profile_contaminant_choices) > 0,
-              profile_contaminant_choices[1],
-              ""
-            )
+            selected = default_profile_contaminant
           ),
           
           selectizeInput(
@@ -1833,24 +1928,43 @@ server <- function(input, output, session) {
       df <- df %>% filter(.data$mine_name %in% input$mine_filter)
     }
     
-    if (!is.null(input$commodity_filter) && length(input$commodity_filter) > 0) {
-      df <- df %>% filter(
-        contains_any(.data$sp_list_commodities, input$commodity_filter)
-      )
+    if (!is.null(input$commodity_filter) &&
+        length(input$commodity_filter) > 0) {
+      
+      df <- df %>%
+        filter(
+          has_selected_commodity(
+            .data$sp_list_commodities,
+            input$commodity_filter
+          )
+        )
     }
-    
-    if (!is.null(input$contaminant_filter) && length(input$contaminant_filter) > 0) {
-      ids_from_occ <- occ %>%
-        filter(.data$contaminant_clean %in% input$contaminant_filter) %>%
-        pull(.data$mine_id) %>%
-        unique()
+    if (
+      !is.null(input$contaminant_filter) &&
+      length(input$contaminant_filter) > 0
+    ) {
+      selected_contaminants <- tolower(
+        clean_txt(input$contaminant_filter)
+      )
       
-      ids_from_pass1 <- df %>%
-        filter(contains_any(.data$top_contaminants_pass1, input$contaminant_filter)) %>%
-        pull(.data$mine_id)
+      contaminant_mine_ids <- occ %>%
+        transmute(
+          mine_id = trimws(as.character(mine_id)),
+          contaminant = tolower(
+            clean_txt(contaminant_clean)
+          )
+        ) %>%
+        filter(
+          contaminant %in% selected_contaminants
+        ) %>%
+        distinct(mine_id) %>%
+        pull(mine_id)
       
-      keep_ids <- unique(c(ids_from_occ, ids_from_pass1))
-      df <- df %>% filter(.data$mine_id %in% keep_ids)
+      df <- df %>%
+        filter(
+          trimws(as.character(mine_id)) %in%
+            contaminant_mine_ids
+        )
     }
     
     df %>%
@@ -1878,22 +1992,38 @@ server <- function(input, output, session) {
         )
       )
     
+    legend_counts <- c(100, 1000)
+    
+    legend_rows <- vapply(
+      legend_counts,
+      function(n) {
+        radius <- marker_radius(n)
+        diameter <- 2 * radius
+        
+        paste0(
+          "<div class='map-legend-row'>",
+          "<span style='",
+          "display:inline-block;",
+          "width:", diameter, "px;",
+          "height:", diameter, "px;",
+          "border-radius:50%;",
+          "background:#2c7fb8;",
+          "opacity:0.75;",
+          "border:1px solid #2c7fb8;",
+          "flex-shrink:0;",
+          "'></span>",
+          "<span>", mention_text(n), "</span>",
+          "</div>"
+        )
+      },
+      character(1)
+    )
+    
     legend_html <- HTML(
       paste0(
         "<div class='map-legend-box'>",
-        "<div class='map-legend-title'>Extraction status</div>",
-        "<div class='map-legend-row'>",
-        "<span class='map-legend-swatch' style='background:#2c7fb8;'></span>",
-        "<span>Pass2/RAG complete</span>",
-        "</div>",
-        "<div class='map-legend-row'>",
-        "<span class='map-legend-swatch' style='background:#fdae61;'></span>",
-        "<span>Pass1 screening only</span>",
-        "</div>",
-        "<div class='map-legend-note'>",
-        "<b>Marker size</b>: contamination concern mentions<br/>",
-        "Click a marker for details and charts.",
-        "</div>",
+        "<div class='map-legend-title'>Number of mentions</div>",
+        paste0(legend_rows, collapse = ""),
         "</div>"
       )
     )
@@ -2060,8 +2190,14 @@ server <- function(input, output, session) {
           NA_real_
         )
       ) %>%
-      filter(!is.na(year)) %>%
-      filter(n_records > 0)
+      filter(
+        !is.na(year),
+        n_records > 0
+      ) %>%
+      arrange(year) %>%
+      mutate(
+        year = factor(year, levels = sort(unique(year)))
+      )
     
     if (nrow(df) == 0) {
       plot.new()
@@ -2070,36 +2206,75 @@ server <- function(input, output, session) {
     }
     
     ggplot(df, aes(x = year)) +
-      geom_col(aes(y = n_records), alpha = 0.7, fill = "grey55") +
+      geom_col(
+        aes(
+          y = n_records,
+          fill = "All extracted mentions"
+        ),
+        alpha = 0.7
+      ) +
       geom_line(
-        aes(y = n_exceedance_plot, group = 1),
+        aes(
+          y = n_exceedance_plot,
+          group = 1,
+          color = "Exceedance mentions"
+        ),
         linewidth = 1.1,
-        color = "#2c7fb8",
         na.rm = TRUE
       ) +
       geom_point(
-        aes(y = n_exceedance_plot),
+        aes(
+          y = n_exceedance_plot,
+          color = "Exceedance mentions"
+        ),
         size = 2.8,
-        color = "#2c7fb8",
         na.rm = TRUE
       ) +
-      scale_x_continuous(
-        breaks = sort(unique(df$year)),
-        limits = range(df$year, na.rm = TRUE)
+      scale_x_discrete(
+        drop = TRUE
+      ) +
+      scale_fill_manual(
+        values = c(
+          "All extracted mentions" = "grey55"
+        )
+      ) +
+      scale_color_manual(
+        values = c(
+          "Exceedance mentions" = "#2c7fb8"
+        )
       ) +
       labs(
-        title = paste("Annual extracted evidence mentions:", row$mine_name),
-        subtitle = paste("Trend source:", unique(df$trend_source)),
+        title = paste(
+          "Annual extracted evidence mentions:",
+          row$mine_name
+        ),
+        subtitle = paste(
+          "Trend source:",
+          unique(df$trend_source)
+        ),
         x = "Report year",
         y = "Number of extracted mentions",
-        caption = "Bars = all extracted mentions; line = exceedance mentions above zero"
+        fill = NULL,
+        color = NULL
+      ) +
+      guides(
+        fill = guide_legend(order = 1),
+        color = guide_legend(order = 2)
       ) +
       theme_minimal(base_size = 16) +
       theme(
-        plot.title = element_text(face = "bold", size = 18),
+        plot.title = element_text(
+          face = "bold",
+          size = 18
+        ),
         axis.text = element_text(size = 13),
-        axis.text.x = element_text(angle = 45, hjust = 1),
-        axis.title = element_text(size = 14)
+        axis.text.x = element_text(
+          angle = 45,
+          hjust = 1
+        ),
+        axis.title = element_text(size = 14),
+        legend.position = "bottom",
+        legend.box = "horizontal"
       )
   })
   
