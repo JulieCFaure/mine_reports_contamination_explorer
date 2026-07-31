@@ -171,12 +171,23 @@ occ_text <- read_csv(
   file.path(data_dir, "contamination_occurrences.csv"),
   show_col_types = FALSE
 ) %>%
-  select(occurrence_id, chunk_text = text) %>%
+  select(
+    occurrence_id,
+    #page_number,
+    chunk_text = text
+  ) %>%
   distinct(occurrence_id, .keep_all = TRUE)
 
 occ <- occ %>%
-  select(-any_of("chunk_text")) %>%
-  left_join(occ_text, by = "occurrence_id")
+  select(
+    -any_of(
+      c("chunk_text", "page_number")
+    )
+  ) %>%
+  left_join(
+    occ_text,
+    by = "occurrence_id"
+  )
 
 pdf_counts <- occ %>%
   filter(!is.na(pdf_name), pdf_name != "") %>%
@@ -209,7 +220,7 @@ for (cc in needed_mine_cols) {
 needed_occ_cols <- c(
   "mine_id", "mine_name", "contaminant_clean", "concern_type_clean",
   "environment_clean", "source_context_clean", "seasonality_clean",
-  "year_clean", "pdf_name", "confidence", "evidence",
+  "year_clean", "pdf_name", "page_number", "confidence", "evidence",
   "chunk_text"
 )
 
@@ -1245,14 +1256,6 @@ map_contaminant_choices <- occ %>%
 profile_contaminant_choices <- sort(unique(clean_txt(occ$contaminant_clean)))
 profile_contaminant_choices <- profile_contaminant_choices[valid_category_filter(profile_contaminant_choices)]
 
-default_profile_contaminant <- if (
-  "arsenic" %in% profile_contaminant_choices
-) {
-  "arsenic"
-} else {
-  profile_contaminant_choices[1]
-}
-
 preferred_default_contaminant <- "arsenic"
 
 default_profile_contaminant <- if (
@@ -1656,7 +1659,7 @@ ui <- fluidPage(
             selected = NULL,
             multiple = TRUE,
             options = list(placeholder = "All contaminants")
-          ),
+          )
           
         ),
         
@@ -1693,7 +1696,7 @@ ui <- fluidPage(
           selectizeInput(
             "profile_mine_filter",
             "Mine filter",
-            choices = profile_mine_choices,
+            choices = character(0),
             selected = NULL,
             multiple = TRUE,
             options = list(placeholder = "All mines")
@@ -1878,6 +1881,14 @@ ui <- fluidPage(
               "Year",
               choices = c("All" = "", record_year_choices),
               selected = ""
+            )
+          ),
+          column(
+            3,
+            br(),
+            downloadButton(
+              "download_filtered_records",
+              "Download filtered CSV"
             )
           )
         )
@@ -2281,6 +2292,44 @@ server <- function(input, output, session) {
   # ==========================================================
   # Contaminant profile tab
   # ==========================================================
+  
+  observeEvent(
+    input$profile_contaminant,
+    {
+      req(input$profile_contaminant)
+      
+      available_mines <- occ %>%
+        transmute(
+          contaminant_clean = clean_txt(contaminant_clean),
+          mine_name = clean_txt(mine_name)
+        ) %>%
+        filter(
+          contaminant_clean == input$profile_contaminant,
+          mine_name != ""
+        ) %>%
+        distinct(mine_name) %>%
+        arrange(mine_name) %>%
+        pull(mine_name)
+      
+      current_selection <- isolate(
+        input$profile_mine_filter
+      )
+      
+      valid_selection <- intersect(
+        current_selection,
+        available_mines
+      )
+      
+      updateSelectizeInput(
+        session,
+        "profile_mine_filter",
+        choices = available_mines,
+        selected = valid_selection,
+        server = TRUE
+      )
+    },
+    ignoreInit = FALSE
+  )
   
   profile_base_occ <- reactive({
     df <- occ %>%
@@ -2852,6 +2901,24 @@ server <- function(input, output, session) {
     df
   })
   
+  output$download_filtered_records <- downloadHandler(
+    filename = function() {
+      paste0(
+        "filtered_contamination_records_",
+        Sys.Date(),
+        ".csv"
+      )
+    },
+    
+    content = function(file) {
+      write_csv(
+        filtered_records(),
+        file,
+        na = ""
+      )
+    }
+  )
+  
   output$occ_table <- renderDT({
     df <- filtered_records() %>%
       mutate(
@@ -2876,6 +2943,7 @@ server <- function(input, output, session) {
         seasonality_clean,
         year_clean,
         pdf_name,
+        #page_number,
         confidence,
         chunk_preview
       )
@@ -2889,6 +2957,7 @@ server <- function(input, output, session) {
       "Seasonality",
       "Year",
       "PDF",
+      #"Report page",
       "Confidence",
       "Chunk text preview"
     )
@@ -2903,6 +2972,7 @@ server <- function(input, output, session) {
         scrollX = TRUE,
         autoWidth = FALSE,
         columnDefs = list(
+          #list(width = "420px", targets = 10)
           list(width = "420px", targets = 9)
         )
       )
@@ -2955,7 +3025,9 @@ server <- function(input, output, session) {
         " · ",
         dash(row$contaminant_clean),
         " · ",
-        dash(row$pdf_name)
+        dash(row$pdf_name),
+        #" · Page ",
+        #dash(row$page_number)
       ),
       
       tags$div(
