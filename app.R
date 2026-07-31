@@ -1,3 +1,4 @@
+# Julie Faure
 # app.R
 # Required CSVs inside folder: python_outputs_practicum_analyses/
 # - mine_summary_for_map.csv
