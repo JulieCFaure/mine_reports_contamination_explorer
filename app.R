@@ -1896,12 +1896,10 @@ ui <- fluidPage(
       
       tags$p(
         class = "records-help",
-        "The table includes a shortened source-chunk preview. Click a row to read the full chunk below."
+        "The table includes a shortened source-chunk preview. Hover over the preview to read the full source chunk."
       ),
       
-      DTOutput("occ_table"),
-      
-      uiOutput("selected_chunk_text")
+      DTOutput("occ_table")
     ),
     
     tabPanel(
@@ -2750,24 +2748,28 @@ server <- function(input, output, session) {
       aes(x = year_label)
     ) +
       geom_col(
-        aes(y = all_mentions),
+        aes(
+          y = all_mentions,
+          fill = "All contaminant-concern mentions"
+        ),
         width = 0.72,
-        fill = "grey65",
         alpha = 0.75
       ) +
       geom_line(
         aes(
           y = selected_mentions_plot,
-          group = 1
+          group = 1,
+          color = "Selected contaminant mentions"
         ),
         linewidth = 1.15,
-        color = "#2c7fb8",
         na.rm = TRUE
       ) +
       geom_point(
-        aes(y = selected_mentions_plot),
+        aes(
+          y = selected_mentions_plot,
+          color = "Selected contaminant mentions"
+        ),
         size = 3,
-        color = "#2c7fb8",
         na.rm = TRUE
       ) +
       geom_text(
@@ -2790,20 +2792,32 @@ server <- function(input, output, session) {
         fontface = "bold",
         na.rm = TRUE
       ) +
+      scale_fill_manual(
+        values = c(
+          "All contaminant-concern mentions" = "grey65"
+        )
+      ) +
+      scale_color_manual(
+        values = c(
+          "Selected contaminant mentions" = "#2c7fb8"
+        )
+      ) +
+      guides(
+        fill = guide_legend(order = 1),
+        color = guide_legend(order = 2)
+      ) +
       labs(
         title = paste(
           "Annual reporting context:",
           input$profile_contaminant
         ),
-        subtitle = paste(
-          "Grey bars show all contaminant-concern mentions;",
-          "the blue line shows the selected contaminant"
-        ),
         x = "Report year",
         y = "Number of mentions",
+        fill = NULL,
+        color = NULL,
         caption = paste(
-          "Blue labels show selected-contaminant mentions",
-          "and their share of all concern mentions in that year."
+          "Point labels show the selected-contaminant count",
+          "and its share of all contaminant-concern mentions that year."
         )
       ) +
       theme_minimal(base_size = 16) +
@@ -2824,6 +2838,9 @@ server <- function(input, output, session) {
         axis.title = element_text(size = 14),
         panel.grid.major.x = element_blank(),
         panel.grid.minor = element_blank(),
+        legend.position = "bottom",
+        legend.box = "horizontal",
+        legend.text = element_text(size = 12),
         plot.caption = element_text(
           color = "#666666",
           hjust = 0
@@ -2922,6 +2939,8 @@ server <- function(input, output, session) {
   output$occ_table <- renderDT({
     df <- filtered_records() %>%
       mutate(
+        chunk_text = clean_txt(chunk_text),
+        
         chunk_preview = ifelse(
           chunk_text == "",
           "—",
@@ -2930,6 +2949,14 @@ server <- function(input, output, session) {
             paste0(substr(chunk_text, 1, 240), "…"),
             chunk_text
           )
+        ),
+        
+        chunk_preview = paste0(
+          '<span title="',
+          htmlEscape(chunk_text, attribute = TRUE),
+          '">',
+          htmlEscape(chunk_preview),
+          "</span>"
         )
       )
     
@@ -2966,7 +2993,7 @@ server <- function(input, output, session) {
       display_df,
       rownames = FALSE,
       selection = "single",
-      escape = TRUE,
+      escape = 1:9,
       options = list(
         pageLength = 15,
         scrollX = TRUE,
@@ -2986,56 +3013,6 @@ server <- function(input, output, session) {
       )
   })
   
-  output$selected_chunk_text <- renderUI({
-    selected_row <- input$occ_table_rows_selected
-    
-    if (is.null(selected_row) || length(selected_row) == 0) {
-      return(
-        tags$div(
-          class = "chunk-text-box",
-          tags$em("Click a record in the table to display its full source chunk.")
-        )
-      )
-    }
-    
-    df <- filtered_records()
-    
-    if (selected_row > nrow(df)) {
-      return(NULL)
-    }
-    
-    row <- df[selected_row, , drop = FALSE]
-    chunk_value <- clean_txt(row$chunk_text)
-    
-    if (chunk_value == "") {
-      chunk_value <- "No source chunk was included for this record."
-    }
-    
-    tags$div(
-      class = "chunk-text-box",
-      
-      tags$div(
-        class = "chunk-text-title",
-        "Full source chunk"
-      ),
-      
-      tags$div(
-        class = "chunk-text-meta",
-        tags$b(dash(row$mine_name)),
-        " · ",
-        dash(row$contaminant_clean),
-        " · ",
-        dash(row$pdf_name),
-        #" · Page ",
-        #dash(row$page_number)
-      ),
-      
-      tags$div(
-        class = "chunk-text-content",
-        chunk_value
-      )
-    )
-  })
 }
 
 shinyApp(ui, server)
