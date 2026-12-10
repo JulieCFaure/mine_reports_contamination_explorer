@@ -10,3 +10,7 @@ Thumbs.db
 .DS_Store
 superseded/
 desktop.ini
+/Report Figures/
+/Report Tables/
+/python_outputs_practicum_analyses/
+/compiled_pass2_outputs/contamination_records_for_publication.csv
