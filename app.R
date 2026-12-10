@@ -1,3 +1,4 @@
+# Julie Faure
 # app.R
 # Required CSVs inside folder: python_outputs_practicum_analyses/
 # - mine_summary_for_map.csv
@@ -15,107 +16,14 @@ library(ggplot2)
 library(stringr)
 library(htmltools)
 
-# ============================================================
-# Data folder
-# ============================================================
-
-data_dir <- "python_outputs_practicum_analyses"
-
-if (!dir.exists(data_dir)) {
-  data_dir <- "."
-}
-
-mines <- read_csv(file.path(data_dir, "mine_summary_for_map.csv"), show_col_types = FALSE)
-trends <- read_csv(file.path(data_dir, "annual_trends_for_map.csv"), show_col_types = FALSE)
-occ <- read_csv(file.path(data_dir, "contamination_occurrences_for_map.csv"), show_col_types = FALSE)
-
-# Add the full source chunk from contaminant_occurrences.csv.
-# This file is stored in the same data folder as the map CSVs.
-occ_text <- read_csv(
-  file.path(data_dir, "contamination_occurrences.csv"),
-  show_col_types = FALSE
-) %>%
-  select(occurrence_id, chunk_text = text) %>%
-  distinct(occurrence_id, .keep_all = TRUE)
-
-occ <- occ %>%
-  select(-any_of("chunk_text")) %>%
-  left_join(occ_text, by = "occurrence_id")
-
-pdf_counts <- occ %>%
-  filter(!is.na(pdf_name), pdf_name != "") %>%
-  distinct(mine_id, pdf_name) %>%
-  count(mine_id, name = "n_source_pdfs")
-
-mines <- mines %>%
-  left_join(pdf_counts, by = "mine_id")
-
-# ============================================================
-# Ensure expected columns exist
-# ============================================================
-
-needed_mine_cols <- c(
-  "mine_id", "mine_name", "latitude", "longitude",
-  "commodities", "sp_primary_commodity", "sp_list_commodities",
-  "extraction_status", "map_record_count",
-  "top_contaminants", "top_contaminants_pass1",
-  "top_concern_types", "top_concern_types_pass1",
-  "top_environments", "top_source_contexts", "dominant_source_context",
-  "top_contaminant_source_associations", "mine_summary", "operation_years",
-  "operator_or_owner", "operation_status",
-  "n_pass1_pdfs", "n_indexed_pdf_pages", "n_source_pdfs"
-)
-
-for (cc in needed_mine_cols) {
-  if (!cc %in% names(mines)) mines[[cc]] <- NA
-}
-
-needed_occ_cols <- c(
-  "mine_id", "mine_name", "contaminant_clean", "concern_type_clean",
-  "environment_clean", "source_context_clean", "seasonality_clean",
-  "year_clean", "pdf_name", "confidence", "evidence",
-  "chunk_text"
-)
-
-for (cc in needed_occ_cols) {
-  if (!cc %in% names(occ)) occ[[cc]] <- NA
-}
-
-needed_trend_cols <- c(
-  "mine_id", "mine_name", "year", "n_records", "n_exceedance",
-  "n_increasing_trend", "n_elevated", "trend_source"
-)
-
-for (cc in needed_trend_cols) {
-  if (!cc %in% names(trends)) trends[[cc]] <- NA
-}
-
-mines <- mines %>%
-  mutate(
-    latitude = suppressWarnings(as.numeric(latitude)),
-    longitude = suppressWarnings(as.numeric(longitude)),
-    map_record_count = suppressWarnings(as.numeric(map_record_count)),
-    map_record_count = ifelse(is.na(map_record_count), 0, map_record_count),
-    marker_size = pmax(5, pmin(20, sqrt(map_record_count) * 0.8)),
-    extraction_status = ifelse(
-      is.na(extraction_status) | extraction_status == "",
-      "Unknown",
-      extraction_status
-    )
-  )
-
-trends <- trends %>%
-  mutate(
-    year = suppressWarnings(as.numeric(year)),
-    n_records = suppressWarnings(as.numeric(n_records)),
-    n_exceedance = suppressWarnings(as.numeric(n_exceedance)),
-    n_increasing_trend = suppressWarnings(as.numeric(n_increasing_trend)),
-    n_elevated = suppressWarnings(as.numeric(n_elevated))
-  )
 
 # ============================================================
 # Helper functions
 # ============================================================
+marker_radius <- function(n) {
+  n <- suppressWarnings(as.numeric(n))
+  pmax(5, pmin(20, sqrt(n) * 0.8))
+}
 
 clean_txt <- function(x) {
   x <- ifelse(is.na(x), "", as.character(x))
@@ -163,6 +71,29 @@ split_choices <- function(x) {
   vals <- trimws(vals)
   vals <- vals[vals != ""]
   sort(unique(vals))
+}
+
+has_selected_commodity <- function(x, selected) {
+  if (is.null(selected) || length(selected) == 0) {
+    return(rep(TRUE, length(x)))
+  }
+  
+  selected <- tolower(trimws(as.character(selected)))
+  
+  vapply(
+    x,
+    function(value) {
+      commodities <- unlist(
+        str_split(clean_txt(value), "[;,]")
+      )
+      
+      commodities <- tolower(trimws(commodities))
+      commodities <- commodities[commodities != ""]
+      
+      any(commodities %in% selected)
+    },
+    logical(1)
+  )
 }
 
 contains_any <- function(x, selected) {
@@ -220,6 +151,155 @@ pdf_source_display <- function(row) {
   
   out
 }
+
+# ============================================================
+# Data folder
+# ============================================================
+
+data_dir <- "python_outputs_practicum_analyses"
+
+if (!dir.exists(data_dir)) {
+  data_dir <- "."
+}
+
+mines <- read_csv(file.path(data_dir, "mine_summary_for_map.csv"), show_col_types = FALSE)
+trends <- read_csv(file.path(data_dir, "annual_trends_for_map.csv"), show_col_types = FALSE)
+occ <- read_csv(file.path(data_dir, "contamination_occurrences_for_map.csv"), show_col_types = FALSE)
+
+# Add the full source chunk from contaminant_occurrences.csv.
+# This file is stored in the same data folder as the map CSVs.
+occ_text <- read_csv(
+  file.path(data_dir, "contamination_occurrences.csv"),
+  show_col_types = FALSE
+) %>%
+  select(
+    occurrence_id,
+    #page_number,
+    chunk_text = text
+  ) %>%
+  distinct(occurrence_id, .keep_all = TRUE)
+
+occ <- occ %>%
+  select(
+    -any_of(
+      c("chunk_text", "page_number")
+    )
+  ) %>%
+  left_join(
+    occ_text,
+    by = "occurrence_id"
+  )
+
+pdf_counts <- occ %>%
+  filter(!is.na(pdf_name), pdf_name != "") %>%
+  distinct(mine_id, pdf_name) %>%
+  count(mine_id, name = "n_source_pdfs")
+
+mines <- mines %>%
+  left_join(pdf_counts, by = "mine_id")
+
+# ============================================================
+# Ensure expected columns exist
+# ============================================================
+
+needed_mine_cols <- c(
+  "mine_id", "mine_name", "latitude", "longitude",
+  "commodities", "sp_primary_commodity", "sp_list_commodities",
+  "extraction_status", "map_record_count",
+  "top_contaminants", "top_contaminants_pass1",
+  "top_concern_types", "top_concern_types_pass1",
+  "top_environments", "top_source_contexts", "dominant_source_context",
+  "top_contaminant_source_associations", "mine_summary", "operation_years",
+  "operator_or_owner", "operation_status",
+  "n_pass1_pdfs", "n_indexed_pdf_pages", "n_source_pdfs"
+)
+
+for (cc in needed_mine_cols) {
+  if (!cc %in% names(mines)) mines[[cc]] <- NA
+}
+
+needed_occ_cols <- c(
+  "mine_id", "mine_name", "contaminant_clean", "concern_type_clean",
+  "environment_clean", "source_context_clean", "seasonality_clean",
+  "year_clean", "pdf_name", "page_number", "confidence", "evidence",
+  "chunk_text"
+)
+
+for (cc in needed_occ_cols) {
+  if (!cc %in% names(occ)) occ[[cc]] <- NA
+}
+
+needed_trend_cols <- c(
+  "mine_id", "mine_name", "year", "n_records", "n_exceedance",
+  "n_increasing_trend", "n_elevated", "trend_source"
+)
+
+for (cc in needed_trend_cols) {
+  if (!cc %in% names(trends)) trends[[cc]] <- NA
+}
+
+mines <- mines %>%
+  mutate(
+    latitude = suppressWarnings(as.numeric(latitude)),
+    longitude = suppressWarnings(as.numeric(longitude)),
+    map_record_count = suppressWarnings(as.numeric(map_record_count)),
+    map_record_count = ifelse(is.na(map_record_count), 0, map_record_count),
+    marker_size = marker_radius(map_record_count),
+    extraction_status = ifelse(
+      is.na(extraction_status) | extraction_status == "",
+      "Unknown",
+      extraction_status
+    )
+  )
+
+trends <- trends %>%
+  mutate(
+    year = suppressWarnings(as.numeric(year)),
+    n_records = suppressWarnings(as.numeric(n_records)),
+    n_exceedance = suppressWarnings(as.numeric(n_exceedance)),
+    n_increasing_trend = suppressWarnings(as.numeric(n_increasing_trend)),
+    n_elevated = suppressWarnings(as.numeric(n_elevated))
+  )
+
+# ============================================================
+# Keep only mines with actual Pass 2 results
+# ============================================================
+
+pass2_mine_ids <- occ %>%
+  transmute(
+    mine_id = trimws(as.character(mine_id))
+  ) %>%
+  filter(
+    !is.na(mine_id),
+    mine_id != ""
+  ) %>%
+  distinct(mine_id) %>%
+  pull(mine_id)
+
+mines <- mines %>%
+  mutate(
+    mine_id = trimws(as.character(mine_id))
+  ) %>%
+  filter(
+    mine_id %in% pass2_mine_ids
+  )
+
+occ <- occ %>%
+  mutate(
+    mine_id = trimws(as.character(mine_id))
+  ) %>%
+  filter(
+    mine_id %in% pass2_mine_ids
+  )
+
+trends <- trends %>%
+  mutate(
+    mine_id = trimws(as.character(mine_id))
+  ) %>%
+  filter(
+    mine_id %in% pass2_mine_ids
+  )
+
 
 # ============================================================
 # Share tables
@@ -1163,9 +1243,31 @@ make_popup <- function(row, occ_data) {
 # ============================================================
 # UI choices
 # ============================================================
+map_contaminant_choices <- occ %>%
+  transmute(
+    contaminant = clean_txt(contaminant_clean)
+  ) %>%
+  filter(
+    valid_category_filter(contaminant)
+  ) %>%
+  distinct(contaminant) %>%
+  arrange(contaminant) %>%
+  pull(contaminant)
 
 profile_contaminant_choices <- sort(unique(clean_txt(occ$contaminant_clean)))
 profile_contaminant_choices <- profile_contaminant_choices[valid_category_filter(profile_contaminant_choices)]
+
+preferred_default_contaminant <- "arsenic"
+
+default_profile_contaminant <- if (
+  preferred_default_contaminant %in% profile_contaminant_choices
+) {
+  preferred_default_contaminant
+} else if (length(profile_contaminant_choices) > 0) {
+  profile_contaminant_choices[1]
+} else {
+  ""
+}
 
 profile_mine_choices <- sort(unique(clean_txt(occ$mine_name)))
 profile_mine_choices <- profile_mine_choices[profile_mine_choices != ""]
@@ -1553,12 +1655,13 @@ ui <- fluidPage(
           
           selectizeInput(
             "contaminant_filter",
-            "Contaminant",
-            choices = sort(unique(na.omit(occ$contaminant_clean))),
+            "Reported contaminant",
+            choices = map_contaminant_choices,
             selected = NULL,
             multiple = TRUE,
             options = list(placeholder = "All contaminants")
           )
+          
         ),
         
         mainPanel(
@@ -1588,17 +1691,13 @@ ui <- fluidPage(
             "profile_contaminant",
             "Contaminant",
             choices = profile_contaminant_choices,
-            selected = ifelse(
-              length(profile_contaminant_choices) > 0,
-              profile_contaminant_choices[1],
-              ""
-            )
+            selected = default_profile_contaminant
           ),
           
           selectizeInput(
             "profile_mine_filter",
             "Mine filter",
-            choices = profile_mine_choices,
+            choices = character(0),
             selected = NULL,
             multiple = TRUE,
             options = list(placeholder = "All mines")
@@ -1784,18 +1883,24 @@ ui <- fluidPage(
               choices = c("All" = "", record_year_choices),
               selected = ""
             )
+          ),
+          column(
+            3,
+            br(),
+            downloadButton(
+              "download_filtered_records",
+              "Download filtered CSV"
+            )
           )
         )
       ),
       
       tags$p(
         class = "records-help",
-        "The table includes a shortened source-chunk preview. Click a row to read the full chunk below."
+        "The table includes a shortened source-chunk preview. Hover over the preview to read the full source chunk."
       ),
       
-      DTOutput("occ_table"),
-      
-      uiOutput("selected_chunk_text")
+      DTOutput("occ_table")
     ),
     
     tabPanel(
@@ -1833,24 +1938,43 @@ server <- function(input, output, session) {
       df <- df %>% filter(.data$mine_name %in% input$mine_filter)
     }
     
-    if (!is.null(input$commodity_filter) && length(input$commodity_filter) > 0) {
-      df <- df %>% filter(
-        contains_any(.data$sp_list_commodities, input$commodity_filter)
-      )
+    if (!is.null(input$commodity_filter) &&
+        length(input$commodity_filter) > 0) {
+      
+      df <- df %>%
+        filter(
+          has_selected_commodity(
+            .data$sp_list_commodities,
+            input$commodity_filter
+          )
+        )
     }
-    
-    if (!is.null(input$contaminant_filter) && length(input$contaminant_filter) > 0) {
-      ids_from_occ <- occ %>%
-        filter(.data$contaminant_clean %in% input$contaminant_filter) %>%
-        pull(.data$mine_id) %>%
-        unique()
+    if (
+      !is.null(input$contaminant_filter) &&
+      length(input$contaminant_filter) > 0
+    ) {
+      selected_contaminants <- tolower(
+        clean_txt(input$contaminant_filter)
+      )
       
-      ids_from_pass1 <- df %>%
-        filter(contains_any(.data$top_contaminants_pass1, input$contaminant_filter)) %>%
-        pull(.data$mine_id)
+      contaminant_mine_ids <- occ %>%
+        transmute(
+          mine_id = trimws(as.character(mine_id)),
+          contaminant = tolower(
+            clean_txt(contaminant_clean)
+          )
+        ) %>%
+        filter(
+          contaminant %in% selected_contaminants
+        ) %>%
+        distinct(mine_id) %>%
+        pull(mine_id)
       
-      keep_ids <- unique(c(ids_from_occ, ids_from_pass1))
-      df <- df %>% filter(.data$mine_id %in% keep_ids)
+      df <- df %>%
+        filter(
+          trimws(as.character(mine_id)) %in%
+            contaminant_mine_ids
+        )
     }
     
     df %>%
@@ -1878,22 +2002,38 @@ server <- function(input, output, session) {
         )
       )
     
+    legend_counts <- c(100, 1000)
+    
+    legend_rows <- vapply(
+      legend_counts,
+      function(n) {
+        radius <- marker_radius(n)
+        diameter <- 2 * radius
+        
+        paste0(
+          "<div class='map-legend-row'>",
+          "<span style='",
+          "display:inline-block;",
+          "width:", diameter, "px;",
+          "height:", diameter, "px;",
+          "border-radius:50%;",
+          "background:#2c7fb8;",
+          "opacity:0.75;",
+          "border:1px solid #2c7fb8;",
+          "flex-shrink:0;",
+          "'></span>",
+          "<span>", mention_text(n), "</span>",
+          "</div>"
+        )
+      },
+      character(1)
+    )
+    
     legend_html <- HTML(
       paste0(
         "<div class='map-legend-box'>",
-        "<div class='map-legend-title'>Extraction status</div>",
-        "<div class='map-legend-row'>",
-        "<span class='map-legend-swatch' style='background:#2c7fb8;'></span>",
-        "<span>Pass2/RAG complete</span>",
-        "</div>",
-        "<div class='map-legend-row'>",
-        "<span class='map-legend-swatch' style='background:#fdae61;'></span>",
-        "<span>Pass1 screening only</span>",
-        "</div>",
-        "<div class='map-legend-note'>",
-        "<b>Marker size</b>: contamination concern mentions<br/>",
-        "Click a marker for details and charts.",
-        "</div>",
+        "<div class='map-legend-title'>Number of mentions</div>",
+        paste0(legend_rows, collapse = ""),
         "</div>"
       )
     )
@@ -2060,8 +2200,14 @@ server <- function(input, output, session) {
           NA_real_
         )
       ) %>%
-      filter(!is.na(year)) %>%
-      filter(n_records > 0)
+      filter(
+        !is.na(year),
+        n_records > 0
+      ) %>%
+      arrange(year) %>%
+      mutate(
+        year = factor(year, levels = sort(unique(year)))
+      )
     
     if (nrow(df) == 0) {
       plot.new()
@@ -2070,42 +2216,119 @@ server <- function(input, output, session) {
     }
     
     ggplot(df, aes(x = year)) +
-      geom_col(aes(y = n_records), alpha = 0.7, fill = "grey55") +
+      geom_col(
+        aes(
+          y = n_records,
+          fill = "All extracted mentions"
+        ),
+        alpha = 0.7
+      ) +
       geom_line(
-        aes(y = n_exceedance_plot, group = 1),
+        aes(
+          y = n_exceedance_plot,
+          group = 1,
+          color = "Exceedance mentions"
+        ),
         linewidth = 1.1,
-        color = "#2c7fb8",
         na.rm = TRUE
       ) +
       geom_point(
-        aes(y = n_exceedance_plot),
+        aes(
+          y = n_exceedance_plot,
+          color = "Exceedance mentions"
+        ),
         size = 2.8,
-        color = "#2c7fb8",
         na.rm = TRUE
       ) +
-      scale_x_continuous(
-        breaks = sort(unique(df$year)),
-        limits = range(df$year, na.rm = TRUE)
+      scale_x_discrete(
+        drop = TRUE
+      ) +
+      scale_fill_manual(
+        values = c(
+          "All extracted mentions" = "grey55"
+        )
+      ) +
+      scale_color_manual(
+        values = c(
+          "Exceedance mentions" = "#2c7fb8"
+        )
       ) +
       labs(
-        title = paste("Annual extracted evidence mentions:", row$mine_name),
-        subtitle = paste("Trend source:", unique(df$trend_source)),
+        title = paste(
+          "Annual extracted evidence mentions:",
+          row$mine_name
+        ),
+        subtitle = paste(
+          "Trend source:",
+          unique(df$trend_source)
+        ),
         x = "Report year",
         y = "Number of extracted mentions",
-        caption = "Bars = all extracted mentions; line = exceedance mentions above zero"
+        fill = NULL,
+        color = NULL
+      ) +
+      guides(
+        fill = guide_legend(order = 1),
+        color = guide_legend(order = 2)
       ) +
       theme_minimal(base_size = 16) +
       theme(
-        plot.title = element_text(face = "bold", size = 18),
+        plot.title = element_text(
+          face = "bold",
+          size = 18
+        ),
         axis.text = element_text(size = 13),
-        axis.text.x = element_text(angle = 45, hjust = 1),
-        axis.title = element_text(size = 14)
+        axis.text.x = element_text(
+          angle = 45,
+          hjust = 1
+        ),
+        axis.title = element_text(size = 14),
+        legend.position = "bottom",
+        legend.box = "horizontal"
       )
   })
   
   # ==========================================================
   # Contaminant profile tab
   # ==========================================================
+  
+  observeEvent(
+    input$profile_contaminant,
+    {
+      req(input$profile_contaminant)
+      
+      available_mines <- occ %>%
+        transmute(
+          contaminant_clean = clean_txt(contaminant_clean),
+          mine_name = clean_txt(mine_name)
+        ) %>%
+        filter(
+          contaminant_clean == input$profile_contaminant,
+          mine_name != ""
+        ) %>%
+        distinct(mine_name) %>%
+        arrange(mine_name) %>%
+        pull(mine_name)
+      
+      current_selection <- isolate(
+        input$profile_mine_filter
+      )
+      
+      valid_selection <- intersect(
+        current_selection,
+        available_mines
+      )
+      
+      updateSelectizeInput(
+        session,
+        "profile_mine_filter",
+        choices = available_mines,
+        selected = valid_selection,
+        server = TRUE
+      )
+    },
+    ignoreInit = FALSE
+  )
   
   profile_base_occ <- reactive({
     df <- occ %>%
@@ -2526,24 +2749,28 @@ server <- function(input, output, session) {
       aes(x = year_label)
     ) +
       geom_col(
-        aes(y = all_mentions),
+        aes(
+          y = all_mentions,
+          fill = "All contaminant-concern mentions"
+        ),
         width = 0.72,
-        fill = "grey65",
         alpha = 0.75
       ) +
       geom_line(
         aes(
           y = selected_mentions_plot,
-          group = 1
+          group = 1,
+          color = "Selected contaminant mentions"
         ),
         linewidth = 1.15,
-        color = "#2c7fb8",
         na.rm = TRUE
       ) +
       geom_point(
-        aes(y = selected_mentions_plot),
+        aes(
+          y = selected_mentions_plot,
+          color = "Selected contaminant mentions"
+        ),
         size = 3,
-        color = "#2c7fb8",
         na.rm = TRUE
       ) +
       geom_text(
@@ -2566,20 +2793,32 @@ server <- function(input, output, session) {
         fontface = "bold",
         na.rm = TRUE
       ) +
+      scale_fill_manual(
+        values = c(
+          "All contaminant-concern mentions" = "grey65"
+        )
+      ) +
+      scale_color_manual(
+        values = c(
+          "Selected contaminant mentions" = "#2c7fb8"
+        )
+      ) +
+      guides(
+        fill = guide_legend(order = 1),
+        color = guide_legend(order = 2)
+      ) +
       labs(
         title = paste(
           "Annual reporting context:",
           input$profile_contaminant
         ),
-        subtitle = paste(
-          "Grey bars show all contaminant-concern mentions;",
-          "the blue line shows the selected contaminant"
-        ),
         x = "Report year",
         y = "Number of mentions",
+        fill = NULL,
+        color = NULL,
         caption = paste(
-          "Blue labels show selected-contaminant mentions",
-          "and their share of all concern mentions in that year."
+          "Point labels show the selected-contaminant count",
+          "and its share of all contaminant-concern mentions that year."
         )
       ) +
       theme_minimal(base_size = 16) +
@@ -2600,6 +2839,9 @@ server <- function(input, output, session) {
         axis.title = element_text(size = 14),
         panel.grid.major.x = element_blank(),
         panel.grid.minor = element_blank(),
+        legend.position = "bottom",
+        legend.box = "horizontal",
+        legend.text = element_text(size = 12),
         plot.caption = element_text(
           color = "#666666",
           hjust = 0
@@ -2677,9 +2919,29 @@ server <- function(input, output, session) {
     df
   })
   
+  output$download_filtered_records <- downloadHandler(
+    filename = function() {
+      paste0(
+        "filtered_contamination_records_",
+        Sys.Date(),
+        ".csv"
+      )
+    },
+    
+    content = function(file) {
+      write_csv(
+        filtered_records(),
+        file,
+        na = ""
+      )
+    }
+  )
+  
   output$occ_table <- renderDT({
     df <- filtered_records() %>%
       mutate(
+        chunk_text = clean_txt(chunk_text),
+        
         chunk_preview = ifelse(
           chunk_text == "",
           "—",
@@ -2688,6 +2950,14 @@ server <- function(input, output, session) {
             paste0(substr(chunk_text, 1, 240), "…"),
             chunk_text
           )
+        ),
+        
+        chunk_preview = paste0(
+          '<span title="',
+          htmlEscape(chunk_text, attribute = TRUE),
+          '">',
+          htmlEscape(chunk_preview),
+          "</span>"
         )
       )
     
@@ -2701,6 +2971,7 @@ server <- function(input, output, session) {
         seasonality_clean,
         year_clean,
         pdf_name,
+        #page_number,
         confidence,
         chunk_preview
       )
@@ -2714,6 +2985,7 @@ server <- function(input, output, session) {
       "Seasonality",
       "Year",
       "PDF",
+      #"Report page",
       "Confidence",
       "Chunk text preview"
     )
@@ -2722,12 +2994,13 @@ server <- function(input, output, session) {
       display_df,
       rownames = FALSE,
       selection = "single",
-      escape = TRUE,
+      escape = 1:9,
       options = list(
         pageLength = 15,
         scrollX = TRUE,
         autoWidth = FALSE,
         columnDefs = list(
+          #list(width = "420px", targets = 10)
           list(width = "420px", targets = 9)
         )
       )
@@ -2741,54 +3014,6 @@ server <- function(input, output, session) {
       )
   })
   
-  output$selected_chunk_text <- renderUI({
-    selected_row <- input$occ_table_rows_selected
-    
-    if (is.null(selected_row) || length(selected_row) == 0) {
-      return(
-        tags$div(
-          class = "chunk-text-box",
-          tags$em("Click a record in the table to display its full source chunk.")
-        )
-      )
-    }
-    
-    df <- filtered_records()
-    
-    if (selected_row > nrow(df)) {
-      return(NULL)
-    }
-    
-    row <- df[selected_row, , drop = FALSE]
-    chunk_value <- clean_txt(row$chunk_text)
-    
-    if (chunk_value == "") {
-      chunk_value <- "No source chunk was included for this record."
-    }
-    
-    tags$div(
-      class = "chunk-text-box",
-      
-      tags$div(
-        class = "chunk-text-title",
-        "Full source chunk"
-      ),
-      
-      tags$div(
-        class = "chunk-text-meta",
-        tags$b(dash(row$mine_name)),
-        " · ",
-        dash(row$contaminant_clean),
-        " · ",
-        dash(row$pdf_name)
-      ),
-      
-      tags$div(
-        class = "chunk-text-content",
-        chunk_value
-      )
-    )
-  })
 }
 
 shinyApp(ui, server)
